@@ -1,9 +1,11 @@
 stages:
-  - deploy-docs
+  - build
+  - security
+  - deploy
 
 build-sphinx:
   image: python:3.12-alpine
-  stage: deploy-docs
+  stage: build
   script:
   - pip install -U sphinx sphinx-rtd-theme django
   - sphinx-build -b html ./docs public
@@ -14,3 +16,21 @@ build-sphinx:
   publish: public
   only:
     - main
+
+sonarqube-check:
+  stage: security
+  image:
+    name: sonarsource/sonar-scanner-cli:11
+    entrypoint: [""]
+  cache:
+    policy: pull-push
+    key: "sonar-cache-$CI_COMMIT_REF_SLUG"
+    paths:
+      - "${SONAR_USER_HOME}/cache"
+      - sonar-scanner/
+  variables:
+    SONAR_USER_HOME: "${CI_PROJECT_DIR}/.sonar"  # Defines the location of the analysis task cache
+    GIT_DEPTH: "0"  # Tells git to fetch all the branches of the project, required by the analysis task
+  script:
+    - sonar-scanner -Dsonar.host.url="${SONAR_HOST_URL}"
+  allow_failure: true
