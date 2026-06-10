@@ -117,8 +117,11 @@ def encode_jwt(request, audience, issuer=None, expiration=30, extra_payload=None
                 "remote_userid": request.user.id if request.user else None,
                 "remote_username": request.user.username if request.user else None,
             }
-            _data.update(dict(request.session or {}))
-            _data.update(extra_payload or {})
+            # default=str stringifies values PyJWT's json.dumps cannot encode (e.g. the
+            # datetime.date that cache/pickle-backed sessions hold under "giorno"); the
+            # reserved exp/nbf/iat claims stay as datetime in _data for PyJWT to convert
+            merged = {**dict(request.session or {}), **(extra_payload or {})}
+            _data.update(json.loads(json.dumps(merged, default=str)))
 
             encoded_jwt = jwt.encode(
                 _data,
