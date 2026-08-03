@@ -56,6 +56,11 @@ class BaseSendFileView(View):
         return self.serve(filepath)
 
     def serve(self, filepath):
+        if not settings.MEDIA_ROOT:
+            # Con uno storage remoto i media non stanno su disco e questa rotta non puo' servirli.
+            # Senza MEDIA_ROOT django.views.static.serve chiama posixpath.join(None, ...) e solleva
+            # TypeError: la richiesta degenererebbe in 500 invece del 404 che le spetta.
+            raise Http404("Media files are not served from the filesystem")
         return serve(self.request, filepath, document_root=settings.MEDIA_ROOT, show_indexes=False)
 
     def clear_path(self, filepath):
