@@ -10,12 +10,30 @@ from django.utils.functional import LazyObject
 
 
 class ContextParam:
+    """Declaration of a single context param.
 
-    def __init__(self, name, type, description, default=None):
+    ``keep_on_switch`` marks a param that survives a context SWITCH, i.e. that
+    ``ContextParams.run()`` carries into the copied context instead of leaving it
+    to be reset to None.  It says nothing about ``set()`` / ``set_to_none()``: an
+    explicit clear stays an explicit clear (request middleware, authentication,
+    test teardown), and a param named in the dict passed to ``run()`` always wins.
+
+    Off by default, because for most params the reset IS the point: dropping
+    ``user`` is how code that runs work on behalf of a whole group (building a
+    cache, for instance) avoids inheriting the permissions of whoever happened to
+    trigger it.  Turn it on for params that describe WHERE the process is working
+    rather than WHO is asking — e.g. the active tenant and its scope in a
+    multi-tenant database: losing those does not widen a query, it makes it
+    meaningless (every tenant's rows at once, or, inside a request where scoping
+    is fail-closed, none at all).
+    """
+
+    def __init__(self, name, type, description, default=None, keep_on_switch=False):
         self.name = name
         self.type = type  # may be class or list of classes, e.g. AnonymousUser is not subclass of User
         self.description = description
         self.default = default
+        self.keep_on_switch = keep_on_switch
 
 
 class ContextParams:
@@ -135,9 +153,21 @@ class ContextParams:
         function = kwargs.pop("__callable_to_run__")
         return function(*args, **kwargs)
 
+    def _params_kept_on_switch(self, params):
+        """Values of the ``keep_on_switch`` params not named in *params*, read from
+        the CURRENT context so that ``run()`` can re-set them inside the copy."""
+        return {
+            param.name: self.__dict__["vars"][param.name].get()
+            for param in self.params
+            if param.keep_on_switch and param.name not in params
+        }
+
     def run(self, params, function, *args, **kwargs):
         context = copy_context()
-        kwargs["__context_params_to_set__"] = params
+        # copy_context() copies the ContextVars, but run_in_context() then calls set(),
+        # which resets every param to None before applying the ones given here. Params
+        # declared keep_on_switch survive that reset; anything named in `params` wins.
+        kwargs["__context_params_to_set__"] = {**self._params_kept_on_switch(params), **params}
         kwargs["__callable_to_run__"] = function
         return context.run(self.run_in_context, *args, **kwargs)
 
