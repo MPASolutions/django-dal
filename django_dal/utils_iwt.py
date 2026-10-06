@@ -1,6 +1,7 @@
 import base64
 import datetime
 import fnmatch
+import functools
 import json
 from datetime import timezone
 from pathlib import Path
@@ -9,8 +10,20 @@ from typing import Optional, Tuple
 import jwt
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
 from django.conf import settings
 from django.core.exceptions import BadRequest, ImproperlyConfigured
+
+
+@functools.lru_cache(maxsize=4)
+def load_private_key(pem_bytes: bytes, passphrase: bytes | None) -> PrivateKeyTypes:
+    """Private key loaded once per (pem, passphrase) and process.
+
+    load_pem_private_key runs the RSA key consistency check on every call (~0.4-0.7s
+    on a 4096-bit key, with or without passphrase), and encode_jwt runs once per
+    proxied layer on every webgis load. A rotated key has new bytes, hence a new
+    cache entry; failures are not cached."""
+    return serialization.load_pem_private_key(pem_bytes, password=passphrase, backend=default_backend())
 
 
 def read_file_or_str_bytes(path_or_str):
@@ -106,7 +119,7 @@ def encode_jwt(request, audience, issuer=None, expiration=30, extra_payload=None
 
     if pem_bytes is not None:
         try:
-            private_key = serialization.load_pem_private_key(pem_bytes, password=passphrase, backend=default_backend())
+            private_key = load_private_key(pem_bytes, passphrase)
             _data = {
                 "exp": datetime.datetime.now(tz=timezone.utc) + datetime.timedelta(seconds=expiration),
                 "nbf": datetime.datetime.now(tz=timezone.utc),  # not before
