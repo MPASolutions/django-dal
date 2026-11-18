@@ -5,14 +5,13 @@ import functools
 import json
 from datetime import timezone
 from pathlib import Path
-from typing import Optional, Tuple
 
 import jwt
-from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.types import PrivateKeyTypes
 from django.conf import settings
 from django.core.exceptions import BadRequest, ImproperlyConfigured
+from django.http import HttpRequest
 
 
 @functools.lru_cache(maxsize=4)
@@ -23,7 +22,7 @@ def load_private_key(pem_bytes: bytes, passphrase: bytes | None) -> PrivateKeyTy
     on a 4096-bit key, with or without passphrase), and encode_jwt runs once per
     proxied layer on every webgis load. A rotated key has new bytes, hence a new
     cache entry; failures are not cached."""
-    return serialization.load_pem_private_key(pem_bytes, password=passphrase, backend=default_backend())
+    return serialization.load_pem_private_key(pem_bytes, password=passphrase)
 
 
 def read_file_or_str_bytes(path_or_str):
@@ -149,7 +148,9 @@ def encode_jwt(request, audience, issuer=None, expiration=30, extra_payload=None
     return None
 
 
-def decode_jwt(request, jwt_required=False, debug=False) -> Tuple[bool, Optional[dict], str]:
+def decode_jwt(
+    request: HttpRequest, jwt_required: bool = False, debug: bool = False
+) -> tuple[bool, dict | None, str | None]:
     """
     Try to decode JWT if sent in request data and
     audience project is configured to receive a JWT from the given issuer

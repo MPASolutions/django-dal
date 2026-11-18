@@ -21,22 +21,23 @@ def get_basic_auth(request):
 
         auth = auth.split()
 
-        msg = None
+        # the first problem found is the one returned
         if not auth or auth[0].lower() != b"basic":
-            msg = "Invalid basic header."
+            return userid, password, "Invalid basic header."
 
         if len(auth) == 1:
-            msg = "Invalid basic header. No credentials provided."
+            return userid, password, "Invalid basic header. No credentials provided."
         elif len(auth) > 2:
-            msg = "Invalid basic header. Credentials string should not contain spaces."
+            return userid, password, "Invalid basic header. Credentials string should not contain spaces."
 
         try:
-            auth_parts = base64.b64decode(auth[1]).decode("iso-8859-1").partition(":")
+            # validate=True: characters outside the base64 alphabet are an error, not dropped
+            auth_parts = base64.b64decode(auth[1], validate=True).decode("iso-8859-1").partition(":")
         except (TypeError, UnicodeDecodeError, binascii.Error):
-            msg = "Invalid basic header. Credentials not correctly base64 encoded."
+            return userid, password, "Invalid basic header. Credentials not correctly base64 encoded."
 
-        if msg is None:
-            userid, password = auth_parts[0], auth_parts[2]
+        msg = None
+        userid, password = auth_parts[0], auth_parts[2]
     else:
         msg = "Invalid header, no autentication provided."
 
@@ -63,9 +64,6 @@ def authorize(request):
             return False, "User is not active"
 
         login(request, user)
-
-        if not request.user.is_authenticated:
-            return False, "User is not authenticated"
 
         # add the issuer session to the new session (without overwriting the orginal authenticaiton keys)
         # if it had been done earlier (where jwt_authorized is checked)

@@ -4,8 +4,6 @@ A custom manager for working with trees of objects.
 
 import contextlib
 import functools
-from builtins import Exception
-from inspect import signature
 from itertools import groupby
 
 from django.db import connections, models, router
@@ -16,6 +14,7 @@ from mptt.exceptions import CantDisableUpdates, InvalidMove
 from mptt.signals import node_moved
 from mptt.utils import _get_tree_model
 
+from django_dal.mixins import DALFilterMixin
 from django_dal.query import DALTreeQuerySet
 from django_dal.utils import check_permission
 
@@ -77,13 +76,13 @@ def delegate_manager(method):
     return wrapped
 
 
-class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
+class DALTreeManager(DALFilterMixin, models.Manager.from_queryset(DALTreeQuerySet)):
     """
     A manager for working with trees of objects.
     """
 
     def contribute_to_class(self, model, name):
-        super(DALTreeManager, self).contribute_to_class(model, name)
+        super().contribute_to_class(model, name)
 
         if not model._meta.abstract:
             self.tree_model = _get_tree_model(model)
@@ -93,49 +92,13 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
                 # _base_manager is the treemanager on tree_model
                 self._base_manager = self.tree_model._tree_manager
 
-    def _add_prefix(self, qset, prefix):
-        # Recursive add prefix
-        if isinstance(qset, Q) and hasattr(qset, "children"):
-            self._add_prefix(qset.children, prefix)
-        # Add prefix
-        elif isinstance(qset, list):
-            for idx, q in enumerate(qset):
-                if isinstance(q, tuple):
-                    qset[idx] = ("{}__{}".format(prefix, q[0]), q[1])
-                elif isinstance(q, Q) and hasattr(q, "children"):
-                    self._add_prefix(q.children, prefix)
-
-    def all(self, ignore_filters=False):
-        sig = signature(self.get_queryset)
-        if sig.parameters.get("ignore_filters", None) is not None:
-            return self.get_queryset(ignore_filters=ignore_filters)
-        else:
-            return self.get_queryset()
-
     def get_queryset(self, ignore_filters=False, *args, **kwargs):
         check_permission(self.model, "view")
 
-        queryset = (
-            super(DALTreeManager, self).get_queryset(*args, **kwargs).order_by(self.tree_id_attr, self.left_attr)
-        )
+        queryset = super().get_queryset(*args, **kwargs).order_by(self.tree_id_attr, self.left_attr)
         if ignore_filters is False:
             queryset = queryset.filter(self.get_filter())
         return queryset
-
-    def get_filter(self, relations_limit=None):
-        qsets = Q()
-
-        if hasattr(self.model._meta, "relations_limit") and isinstance(self.model._meta.relations_limit, list):
-            for relation_limit in self.model._meta.relations_limit:
-                model = self._get_model(self.model, relation_limit)
-
-                if model is not None and hasattr(model.objects, "get_filter") and callable(model.objects.get_filter):
-                    filters = model.objects.get_filter()
-                    if isinstance(filters, Q):
-                        self._add_prefix(qset=filters, prefix=relation_limit)
-                        qsets &= filters
-
-        return qsets
 
     def _get_queryset_relatives(self, queryset, direction, include_self):
         """
@@ -202,7 +165,7 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
             max_attr,
             opts.parent_attr,
             # These fields are used by MPTTModel.update_mptt_cached_fields()
-            *[f.lstrip("-") for f in opts.order_insertion_by]
+            *[f.lstrip("-") for f in opts.order_insertion_by],
         )
 
         if not q:
@@ -228,12 +191,11 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
                     next_lft = rght + 1
                     min_max = {"min": min_val, "max": max_val}
                 elif lft == next_lft:
-                    if min_val < min_max["min"]:
-                        min_max["min"] = min_val
-                    if max_val > min_max["max"]:
-                        min_max["max"] = max_val
+                    # the group is ordered by lft, so min_attr and max_attr grow along it:
+                    # the first node keeps the minimum, the last one gives the maximum
+                    min_max["max"] = max_val
                     next_lft = rght + 1
-                elif lft != next_lft:
+                else:
                     filters |= Q(
                         **{
                             tree_key: tree,
@@ -456,7 +418,8 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
         Like ``self.update()``, but translates name-agnostic MPTT fields.
         """
         if qs is None:
-            qs = self
+            # tree writes see every row, also those outside the DAL filter
+            qs = self.all(ignore_filters=True)
         return qs.update(**self._translate_lookups(**items))
 
     def _get_connection(self, **hints):
@@ -559,7 +522,7 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
         set the node's parent and let mptt call this during save.
         """
 
-        if node.pk and not allow_existing_pk and self.filter(pk=node.pk).exists():
+        if node.pk and not allow_existing_pk and self.all(ignore_filters=True).filter(pk=node.pk).exists():
             raise ValueError(_("Cannot insert a node which has already been saved."))
 
         if target is None:
@@ -619,7 +582,10 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
     @delegate_manager
     def _move_node(self, node, target, position="last-child", save=True, refresh_target=True):
         if self.tree_model._mptt_is_tracking:
-            # delegate to insert_node and clean up the gaps later.
+            # delegate to insert_node and clean up the gaps later. The tree
+            # the node is leaving needs a rebuild too, otherwise the gap
+            # stays in its ancestors' rght values (django-mptt #483).
+            self.tree_model._mptt_track_tree_modified(getattr(node, self.tree_id_attr))
             return self.insert_node(
                 node, target, position=position, save=save, allow_existing_pk=True, refresh_target=refresh_target
             )
@@ -658,9 +624,29 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
         ``MPTTMeta.order_insertion_by``.  In most cases you should just
         move the node yourself by setting node.parent.
         """
+        if not self.tree_model._mptt_is_tracking:
+            # The move calculations use the in-memory tree fields of both
+            # nodes: stale ones would corrupt the tree with the raw SQL
+            # (django-mptt #257, #568). The tracking layer manages tree state
+            # by itself inside delay_mptt_updates().
+            self._refresh_tree_fields(node, include_parent=True)
+            if target is not None:
+                self._refresh_tree_fields(target)
         self._move_node(node, target, position=position)
         node.save()
         node_moved.send(sender=node.__class__, instance=node, target=target, position=position)
+
+    def _refresh_tree_fields(self, node, include_parent=False):
+        """
+        Reloads the tree fields of ``node`` from the database, and its
+        parent too if ``include_parent`` is ``True``.
+        """
+        fields = [self.left_attr, self.right_attr, self.tree_id_attr, self.level_attr]
+        if include_parent:
+            fields.append(self.parent_attr)
+        node.refresh_from_db(fields=fields)
+        if include_parent:
+            node._mptt_cached_fields[self.parent_attr] = node._mptt_meta.get_raw_field_value(node, self.parent_attr)
 
     @delegate_manager
     def root_node(self, tree_id):
@@ -683,7 +669,7 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
         """
         opts = self.model._mptt_meta
 
-        qs = self._mptt_filter(parent=None)
+        qs = self._mptt_filter(self.all(ignore_filters=True), parent=None)
         if opts.order_insertion_by:
             qs = qs.order_by(*opts.order_insertion_by)
         pks = qs.values_list("pk", flat=True)
@@ -704,7 +690,7 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
         """
         opts = self.model._mptt_meta
 
-        qs = self._mptt_filter(parent=None, tree_id=tree_id)
+        qs = self._mptt_filter(self.all(ignore_filters=True), parent=None, tree_id=tree_id)
         if opts.order_insertion_by:
             qs = qs.order_by(*opts.order_insertion_by)
         pks = qs.values_list("pk", flat=True)
@@ -794,7 +780,7 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
         opts = self.model._mptt_meta
         right = left + 1
 
-        qs = self._mptt_filter(parent__pk=pk)
+        qs = self._mptt_filter(self.all(ignore_filters=True), parent__pk=pk)
         if opts.order_insertion_by:
             qs = qs.order_by(*opts.order_insertion_by)
         child_ids = qs.values_list("pk", flat=True)
@@ -803,7 +789,7 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
         for child_id in child_ids:
             right = rebuild_helper(child_id, right, tree_id, level + 1)
 
-        qs = self.model._default_manager.filter(pk=pk)
+        qs = self.all(ignore_filters=True).filter(pk=pk)
         self._mptt_update(qs, left=left, right=right, level=level, tree_id=tree_id)
 
         return right + 1
@@ -875,7 +861,7 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
         Creates space for a new tree by incrementing all tree ids
         greater than ``target_tree_id``.
         """
-        qs = self._mptt_filter(tree_id__gt=target_tree_id)
+        qs = self._mptt_filter(self.all(ignore_filters=True), tree_id__gt=target_tree_id)
         self._mptt_update(qs, tree_id=F(self.tree_id_attr) + num_trees)
         self.tree_model._mptt_track_tree_insertions(target_tree_id + 1, num_trees)
 
@@ -884,7 +870,8 @@ class DALTreeManager(models.Manager.from_queryset(DALTreeQuerySet)):
         Determines the next largest unused tree id for the tree managed
         by this manager.
         """
-        max_tree_id = list(self.aggregate(Max(self.tree_id_attr)).values())[0]
+        # every tree counts, also those outside the DAL filter
+        max_tree_id = list(self.all(ignore_filters=True).aggregate(Max(self.tree_id_attr)).values())[0]
         max_tree_id = max_tree_id or 0
         return max_tree_id + 1
 

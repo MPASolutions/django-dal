@@ -6,7 +6,7 @@ from hashlib import md5
 
 from django.conf import settings
 from django.db import models
-from django.utils.functional import LazyObject
+from django.utils.functional import LazyObject, empty
 
 
 class ContextParam:
@@ -22,7 +22,7 @@ class ContextParam:
     ``user`` is how code that runs work on behalf of a whole group (building a
     cache, for instance) avoids inheriting the permissions of whoever happened to
     trigger it.  Turn it on for params that describe WHERE the process is working
-    rather than WHO is asking — e.g. the active tenant and its scope in a
+    rather than WHO is asking, e.g. the active tenant and its scope in a
     multi-tenant database: losing those does not widen a query, it makes it
     meaningless (every tenant's rows at once, or, inside a request where scoping
     is fail-closed, none at all).
@@ -34,6 +34,13 @@ class ContextParam:
         self.description = description
         self.default = default
         self.keep_on_switch = keep_on_switch
+
+    @property
+    def types(self):
+        """``type`` as a tuple of classes, whether it was given as a class, a list or a tuple."""
+        if isinstance(self.type, (list, tuple)):
+            return tuple(self.type)
+        return (self.type,)
 
 
 class ContextParams:
@@ -94,8 +101,11 @@ class ContextParams:
             param = self._get_param(name)  # raises exception if does not exist
             # e.g. request.user in middleware may LazyObject
             if isinstance(value, LazyObject) and hasattr(value, "_wrapped"):
+                if value._wrapped is empty:
+                    # not evaluated yet: _wrapped is still the sentinel
+                    value._setup()
                 value = value._wrapped
-            if value is not None and not isinstance(value, param.type):
+            if value is not None and not isinstance(value, param.types):
                 raise Exception(
                     "Trying to set ContextParam {} to value {} of type {} which does not match param type {}".format(
                         name, value, type(value), param.type
@@ -127,7 +137,7 @@ class ContextParams:
         user = None
         for param in self.params:
             value = self.__dict__["vars"][param.name].get()
-            if issubclass(param.type, AbstractUser) and value is not None:
+            if any(issubclass(klass, AbstractUser) for klass in param.types) and value is not None:
                 if user is not None:
                     raise Exception("Cannot get cxpr user, multiple User params.")
                 user = value
@@ -172,7 +182,6 @@ class ContextParams:
         return context.run(self.run_in_context, *args, **kwargs)
 
     def __str__(self):
-        # vars = self.get_list()
         var_list = []
         for name, value in self.get().items():
             var_list.append("{}={}".format(name, value))
@@ -244,8 +253,9 @@ class ContextParams:
         for variable in variables:
             param = self._get_param(variable["name"])
             value = variable["value"]
-            if value is not None and issubclass(param.type, models.Model):
-                value = param.type.objects.get(pk=value)
+            model = next((klass for klass in param.types if issubclass(klass, models.Model)), None)
+            if value is not None and model is not None:
+                value = model.objects.get(pk=value)
             values[variable["name"]] = value
         self.set(values)
 
@@ -255,11 +265,16 @@ class ContextParams:
 class ModuleProperty(object):
 
     def __init__(self, get_property_function):
-        self.function = get_property_function
+        # stored in __dict__ directly, __setattr__ forwards to the context params
+        self.__dict__["function"] = get_property_function
 
     def __getattr__(self, name):
         # execute function and get its attribute
         return getattr(self.function(), name)
+
+    def __setattr__(self, name, value):
+        # `cxpr.user = x` must set the context var, not shadow it with an attribute of the proxy
+        setattr(self.function(), name, value)
 
     def __str__(self):
         return str([(i.name, getattr(self, i.name)) for i in self.params])
@@ -279,10 +294,7 @@ def get_context_params():
     if not context_params:
         # import project
         if hasattr(settings, "CONTEXT_PARAMS"):
-            path = settings.CONTEXT_PARAMS.split(".")
-            module = importlib.import_module(".".join(path[:-1]))
-            cls = getattr(module, path[-1])
-            context_params = cls()
+            context_params = ContextParams.get_class(settings.CONTEXT_PARAMS)()
         else:
             context_params = ContextParams()
     return context_params
