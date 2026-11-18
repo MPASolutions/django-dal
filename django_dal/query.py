@@ -17,20 +17,23 @@ class DALQuerySet(QuerySet):
         check_permission(self.model, "delete")
         return super().delete()
 
-    def bulk_create(self, objs, batch_size=None, ignore_conflicts=False):
+    def bulk_create(self, objs, *args, **kwargs):
         # raise exception if no permission
         check_permission(self.model, "add")
-        return super().bulk_create(objs, batch_size=batch_size, ignore_conflicts=ignore_conflicts)
+        return super().bulk_create(objs, *args, **kwargs)
 
     def bulk_update(self, objs, fields, batch_size=None):
         # raise exception if no permission
         check_permission(self.model, "change")
         return super().bulk_update(objs, fields, batch_size=batch_size)
 
-    def update_or_create(self, defaults=None, **kwargs):
+    def update_or_create(self, defaults=None, create_defaults=None, **kwargs):
         defaults = defaults or {}
+        # as in Django: create_defaults are used when the row is created, defaults when it is updated
+        if create_defaults is None:
+            create_defaults = defaults
         self._for_write = True
-        obj, created = self.get_or_create(defaults, **kwargs)
+        obj, created = self.get_or_create(create_defaults, **kwargs)
         if created:
             return obj, created
         for k, v in resolve_callables(defaults):
@@ -42,23 +45,16 @@ class DALQuerySet(QuerySet):
 class DALTreeQuerySet(TreeQuerySet, DALQuerySet):
     def get_descendants(self, *args, **kwargs):
         """
-        Alias to `mptt.managers.TreeManager.get_queryset_descendants`.
+        Alias to `DALTreeManager.get_queryset_descendants`, which keeps the DAL row filter.
         """
-        return self.model._tree_manager.get_queryset_descendants(self, *args, **kwargs)
+        return self.model._default_manager.get_queryset_descendants(self, *args, **kwargs)
 
     get_descendants.queryset_only = True
 
     def get_ancestors(self, *args, **kwargs):
         """
-        Alias to `mptt.managers.TreeManager.get_queryset_ancestors`.
+        Alias to `DALTreeManager.get_queryset_ancestors`, which keeps the DAL row filter.
         """
-        return self.model._tree_manager.get_queryset_ancestors(self, *args, **kwargs)
+        return self.model._default_manager.get_queryset_ancestors(self, *args, **kwargs)
 
     get_ancestors.queryset_only = True
-
-
-#    def get_cached_trees(self):
-#        """
-#        Alias to `mptt.utils.get_cached_trees`.
-#        """
-#        return utils.get_cached_trees(self)

@@ -17,9 +17,8 @@ class BaseSendFileView(View):
     def get(self, request, *args, **kwargs):
         _path = self.kwargs.get("path", None)
         if _path in ["", None]:
-            return Http404("Path is not sended")
-        else:
-            filepath = _path  # = os.path.join(settings.MEDIA_URL, _path)
+            raise Http404("Path is not sended")
+        filepath = _path
 
         # custom rule (to increase in future)
         for rule in settings.DJANGO_DAL_RULES:

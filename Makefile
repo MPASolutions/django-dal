@@ -30,14 +30,11 @@ clean-pyc: ## remove Python file artifacts
 lint: ## check style with flake8
 	flake8 django_dal tests
 
-test: ## run tests quickly with the default Python
-	python runtests.py tests
+test: ## run the tests
+	pytest
 
-test-all: ## run tests on every Python version with tox
-	tox
-
-coverage: ## check code coverage quickly with the default Python
-	coverage run --source django_dal runtests.py tests
+coverage: ## check code coverage
+	coverage run -m pytest
 	coverage report -m
 	coverage html
 	open htmlcov/index.html
@@ -50,10 +47,6 @@ docs: ## generate Sphinx HTML documentation, including API docs
 	$(MAKE) -C docs html
 	$(BROWSER) docs/_build/html/index.html
 
-release: clean ## package and upload a release
-	python setup.py sdist upload
-	python setup.py bdist_wheel upload
-
 sdist: clean ## package
-	python setup.py sdist
+	python -m build
 	ls -l dist

@@ -12,12 +12,7 @@ else:
     from django.db.models import Model
 
 # Add `relations_limit` attribute to Meta class
-
-test_1 = hasattr(models, "options")
-test_2 = hasattr(models.options, "DEFAULT_NAMES")
-test_3 = "relations_limit" not in models.options.DEFAULT_NAMES
-
-if test_1 and test_2 and test_3:
+if "relations_limit" not in models.options.DEFAULT_NAMES:
     models.options.DEFAULT_NAMES += ("relations_limit",)
 
 
@@ -41,14 +36,14 @@ class DALModel(Model):
             using=using,
             update_fields=update_fields,
             *args,
-            **kwargs
+            **kwargs,
         )
 
     def delete(self, using=None, keep_parents=False, *args, **kwargs):
 
         check_permission(self, "delete")
 
-        super().delete(using=using, keep_parents=keep_parents)
+        return super().delete(using=using, keep_parents=keep_parents)
 
 
 class DALMPTTModel(MPTTModel):
@@ -71,4 +66,4 @@ class DALMPTTModel(MPTTModel):
 
         check_permission(self, "delete")
 
-        super().delete(using=using, keep_parents=keep_parents)
+        return super().delete(using=using, keep_parents=keep_parents)

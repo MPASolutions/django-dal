@@ -15,7 +15,7 @@ requires-python = ">=3.12"
 classifiers = [
     "Environment :: Web Environment",
     "Framework :: Django",
-    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
     "Operating System :: OS Independent",
@@ -26,20 +26,22 @@ classifiers = [
 ]
 
 dependencies = [
-    "Django",
+    "cryptography",
+    "Django>=6.0",
     "django-mptt",
+    "djangorestframework",
+    "pyjwt",
 ]
 # Develop dependencies (optional)
 [project.optional-dependencies]
 dev = [
+    "coverage",
+    "pytest",
+    "pytest-django",
 ]
 
 [project.urls]
 Homepage = "https://github.com/MPASolutions/django-dal"
-
-[project.scripts]
-publish = "scripts.publish:main"
-tag = "scripts.tag:main"
 
 [tool.setuptools]
 include-package-data = true
@@ -85,12 +87,14 @@ max-line-length = 119
 exclude = [".git", "__pycache__"]
 # max-complexity = 15
 
-# [tool.pytest.ini_options]
-# DJANGO_SETTINGS_MODULE = "prjcore.settings"
-# python_files = ["test_*.py", "*_test.py", "testing/python/*.py"]
-# filterwarnings = [
-#     "error",
-#     "ignore::DeprecationWarning:",
-#     "ignore::django.utils.deprecation.RemovedInDjango60Warning",
-#     "ignore::cryptography.utils.CryptographyDeprecationWarning",
-# ]
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.settings"
+pythonpath = ["."]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["django_dal"]
