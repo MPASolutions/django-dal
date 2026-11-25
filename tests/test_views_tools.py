@@ -41,6 +41,31 @@ def test_public_rule_serves_without_login(client, media):
     assert content(response) == b"logo"
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "public/../docs/report.txt",
+        "public/%2e%2e/docs/report.txt",
+        "public/..%2fdocs/report.txt",
+        "public/./../docs/report.txt",
+    ],
+)
+def test_public_rule_does_not_climb_out_of_its_folder(client, media, path):
+    """The public rule applies to the normalized path: public/../docs is docs, which needs the login."""
+    with override_settings(DJANGO_DAL_RULES=[{"regex": r"^public/"}]):
+        response = client.get("/dal/media/" + path)
+    assert response.status_code == 401
+
+
+def test_serve_stays_below_media_root(rf, media):
+    """A path that resolves outside MEDIA_ROOT is not found, whoever asks for it."""
+    (media.parent / "outside.txt").write_bytes(b"outside")
+    view = BaseSendFileView()
+    view.request = rf.get("/")
+    with pytest.raises(Http404):
+        view.serve("../outside.txt")
+
+
 def test_anonymous_user_is_unauthorized(client, media):
     response = client.get("/dal/media/docs/report.txt")
     assert (response.status_code, response.content) == (401, b"Unauthorized")

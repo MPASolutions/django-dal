@@ -132,6 +132,26 @@ class Document(DALModel):
         relations_limit = ["owner"]
 
 
+class Contract(DALModel):
+    """Points to the tenant, but relations_limit only loops back to itself."""
+
+    name = models.CharField(max_length=50)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE)
+    previous = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL)
+
+    class Meta:
+        relations_limit = ["previous"]
+
+
+class Ledger(models.Model):
+    """Plain model outside the DAL that points to the tenant, with a get_filter its manager never applies."""
+
+    name = models.CharField(max_length=50)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE)
+
+    objects = NotAQManager()
+
+
 class Legacy(models.Model):
     """Plain model outside the DAL."""
 

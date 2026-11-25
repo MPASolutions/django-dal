@@ -21,11 +21,14 @@ class BaseSendFileView(View):
         filepath = _path
 
         # custom rule (to increase in future)
+        # The rules match the normalized path: "public/../docs/x" is "docs/x" and must not pass as public.
+        # A path that normalization changes gets no rule and goes through the login and the permissions.
+        rule_path, rule_path_stable = self.clear_path(filepath)
         for rule in settings.DJANGO_DAL_RULES:
-            if "regex" in rule:
+            if "regex" in rule and rule_path_stable:
                 pattern = re.compile(rule["regex"])
-                if pattern.match(filepath):
-                    return self.serve(filepath)
+                if pattern.match(rule_path):
+                    return self.serve(rule_path)
 
         # standard
         if not self.request.user.is_authenticated:
@@ -60,6 +63,11 @@ class BaseSendFileView(View):
             # Senza MEDIA_ROOT django.views.static.serve chiama posixpath.join(None, ...) e solleva
             # TypeError: la richiesta degenererebbe in 500 invece del 404 che le spetta.
             raise Http404("Media files are not served from the filesystem")
+        # The served file must stay below MEDIA_ROOT once ".." are resolved
+        media_root = os.path.abspath(settings.MEDIA_ROOT)
+        fullpath = os.path.normpath(os.path.join(media_root, filepath))
+        if os.path.commonpath([media_root, fullpath]) != media_root:
+            raise Http404("File not found")
         return serve(self.request, filepath, document_root=settings.MEDIA_ROOT, show_indexes=False)
 
     def clear_path(self, filepath):
