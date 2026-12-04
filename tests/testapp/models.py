@@ -3,7 +3,8 @@ Models used by the test suite.
 
 Tenant and Node have their own row filter. The other models reach the one of
 Tenant through ``relations_limit``, along a foreign key, a chain of them, a many
-to many or a reverse relation, as the host projects do.
+to many or a reverse relation, as the host projects do. Order and OrderRow are
+not filtered by the context: their rows are asked for a given user.
 """
 
 from django.conf import settings
@@ -11,7 +12,7 @@ from django.db import models
 from django.db.models import Q
 from mptt.fields import TreeForeignKey
 
-from django_dal.managers import DALManager
+from django_dal.managers import DALManager, DALUserManager
 from django_dal.models import DALModel, DALMPTTModel
 from django_dal.mptt_managers import DALTreeManager
 from django_dal.params import cxpr
@@ -24,6 +25,11 @@ class TenantManager(DALManager):
         if cxpr.user is None:
             return Q()
         return Q(members=cxpr.user)
+
+    def get_own_filter(self, user, scope=None):
+        if user is None or not user.is_authenticated:
+            return Q()
+        return Q(members=user)
 
 
 class OldSignatureManager(DALManager):
@@ -141,6 +147,45 @@ class Contract(DALModel):
 
     class Meta:
         relations_limit = ["previous"]
+
+
+class Job(DALModel):
+    """Filtered through two alternative paths to the tenant: the one that owns the job or the one that does it."""
+
+    name = models.CharField(max_length=50)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE)
+    executor = models.ForeignKey(Tenant, null=True, blank=True, on_delete=models.SET_NULL, related_name="executed")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+
+    class Meta:
+        relations_limit = [("tenant", "executor")]
+
+
+class Order(models.Model):
+    """Outside the context filter: filtered on request, by the tenant that cashes it or the one that carries it out."""
+
+    name = models.CharField(max_length=50)
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE)
+    executor = models.ForeignKey(Tenant, null=True, blank=True, on_delete=models.SET_NULL, related_name="carried_out")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+
+    objects = DALUserManager()
+
+    class Meta:
+        relations_limit = [("tenant", "executor")]
+        relations_limit_scopes = {"accounts": ["tenant"]}
+
+
+class OrderRow(models.Model):
+    """Filtered on request through its order, whose paths depend on the scope."""
+
+    name = models.CharField(max_length=50)
+    order = models.ForeignKey(Order, on_delete=models.CASCADE)
+
+    objects = DALUserManager()
+
+    class Meta:
+        relations_limit = ["order"]
 
 
 class Ledger(models.Model):
