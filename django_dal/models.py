@@ -1,5 +1,4 @@
 from django.apps import apps
-from django.db import models
 from mptt.models import MPTTModel
 
 from django_dal.managers import DALManager
@@ -10,10 +9,6 @@ if apps.is_installed("django.contrib.gis"):
     from django.contrib.gis.db.models import Model
 else:
     from django.db.models import Model
-
-# Add `relations_limit` attribute to Meta class
-if "relations_limit" not in models.options.DEFAULT_NAMES:
-    models.options.DEFAULT_NAMES += ("relations_limit",)
 
 
 class DALModel(Model):

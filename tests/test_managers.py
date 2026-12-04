@@ -10,7 +10,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
-from tests.testapp.models import Document, Farm, Legacy, LegacyLink, Note, Plot, Region, Tag, Tenant
+from tests.testapp.models import Document, Farm, Job, Legacy, LegacyLink, Note, Plot, Region, Tag, Tenant
 
 from django_dal.managers import DALManager
 from django_dal.utils import check_permission
@@ -302,3 +302,42 @@ def test_delete_returns_the_deleted_counts(tenants):
 def test_relations_limit_is_a_meta_option():
     assert Farm._meta.relations_limit == ["tenant"]
     assert Tenant._meta.relations_limit == []
+
+
+@pytest.fixture
+def jobs(tenants):
+    """A job of each tenant, plus one of the north done by the south."""
+    Job._base_manager.create(name="north-job", tenant=tenants["north"])
+    Job._base_manager.create(name="south-job", tenant=tenants["south"])
+    Job._base_manager.create(name="north-job-by-south", tenant=tenants["north"], executor=tenants["south"])
+
+
+def test_alternative_paths_are_joined_with_or(tenants, jobs, as_user, make_user):
+    anna = as_user(make_user("anna", perms=["testapp.view_job"]))
+    tenants["north"].members.add(anna)
+    # the members are a many to many: the OR of two joins repeats the rows, as any filter on a to-many relation
+    assert names(Job.objects.distinct()) == ["north-job", "north-job-by-south"]
+    bruno = as_user(make_user("bruno", perms=["testapp.view_job"]))
+    tenants["south"].members.add(bruno)
+    assert names(Job.objects.distinct()) == ["north-job-by-south", "south-job"]
+    assert Job.objects.get_filter() == Q(tenant__members=bruno) | Q(executor__members=bruno)
+
+
+def test_alternative_paths_without_user_show_every_row(jobs):
+    assert Job.objects.get_filter() == Q()
+    assert Job.objects.count() == 3
+
+
+def test_alternative_paths_are_joined_with_and_to_the_other_paths(tenants, jobs, as_user):
+    alice = as_user(tenants["alice"])
+    expected = Q(executor__members=alice) & (Q(tenant__members=alice) | Q(executor__members=alice))
+    assert Job.objects.get_filter(relations_limit=["executor", ["tenant", "executor"]]) == expected
+    assert Job.objects.get_filter(relations_limit=[("tenant",)]) == Q(tenant__members=alice)
+    assert Job.objects.get_filter(relations_limit=[()]) == Q()
+
+
+def test_alternative_path_without_filter_leaves_the_group_unfiltered(tenants, jobs, as_user):
+    as_user(tenants["alice"])
+    # the manager of the users has no get_filter: through author every job is visible
+    assert Job.objects.get_filter(relations_limit=[("tenant", "author")]) == Q()
+    assert Job.objects.get_filter(relations_limit=[("author", "tenant")]) == Q()

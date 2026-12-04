@@ -1,8 +1,14 @@
+from typing import TYPE_CHECKING, Self
+
 from django.db.models.query import QuerySet
 from django.db.models.utils import resolve_callables
 from mptt.querysets import TreeQuerySet
 
 from django_dal.utils import check_permission
+
+if TYPE_CHECKING:
+    # the querysets are imported while the models load: the user classes are needed by the type hints only
+    from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
 
 
 class DALQuerySet(QuerySet):
@@ -40,6 +46,18 @@ class DALQuerySet(QuerySet):
             setattr(obj, k, v)
         obj.save(using=self.db)
         return obj, False
+
+
+class DALUserQuerySet(QuerySet):
+    """Queryset of DALUserManager: it checks no permission and is filtered on request, for a given user."""
+
+    def for_user(
+        self,
+        user: "AbstractBaseUser | AnonymousUser | None",
+        scope: str | None = None,
+    ) -> Self:
+        """Rows the user sees along the paths of the scope, by the ``get_user_filter`` of the default manager."""
+        return self.filter(self.model._default_manager.get_user_filter(user, scope=scope))
 
 
 class DALTreeQuerySet(TreeQuerySet, DALQuerySet):

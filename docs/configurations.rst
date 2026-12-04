@@ -26,6 +26,73 @@ Add ``django_dal`` to your ``INSTALLED_APPS``
         # ...
     ]
 
+Row filter
+----------
+
+``Meta.relations_limit`` lists the paths from a model to the models that own a row filter. The filters of
+the paths are joined with AND; a list or a tuple inside the list is a group of alternative paths, joined
+with OR:
+
+.. code-block:: python
+
+    class Job(DALModel):
+        tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE)
+        executor = models.ForeignKey(Tenant, null=True, on_delete=models.SET_NULL, related_name="executed")
+
+        class Meta:
+            # visible to the tenant that owns the job and to the one that does it
+            relations_limit = [("tenant", "executor")]
+
+A path of a group that reaches no row filter leaves the whole group without filter. When the filters cross a
+to-many relation the OR repeats the rows: add ``distinct()``.
+
+Filter for a given user
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``get_filter()`` reads the user of the context. ``get_user_filter(user, scope=None)`` builds the filter for a
+user given by the caller, along the same paths: the model that owns the filter states its rows in
+``get_own_filter(user, scope=None)`` of its ``objects`` manager, and the other models reach it through
+``relations_limit``. A manager that only overrides ``get_filter()`` is refused with ``ImproperlyConfigured``,
+since it would filter by the user of the context.
+
+A scope is a named set of paths. ``Meta.relations_limit_scopes`` maps the scope to the paths that replace
+``relations_limit``; a model that does not name the scope keeps ``relations_limit``, so the scope is declared
+only where the paths differ, and it is passed on along the chain. A manager can override
+``get_relations_limit(scope=None)`` to read the paths from elsewhere.
+
+``DALUserManager`` applies no row filter and checks no permission by itself: commands, signals and tests
+read every row, and the views ask for the rows of a user.
+
+.. code-block:: python
+
+    class TenantManager(DALUserManager):
+        def get_own_filter(self, user, scope=None):
+            return Q(members=user)
+
+
+    class Order(models.Model):
+        tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE)
+        executor = models.ForeignKey(Tenant, null=True, on_delete=models.SET_NULL, related_name="carried_out")
+
+        objects = DALUserManager()
+
+        class Meta:
+            relations_limit = [("tenant", "executor")]
+            relations_limit_scopes = {"accounts": ["tenant"]}
+
+
+    Order.objects.all()                                # every row
+    Order.objects.for_user(request.user)               # orders of his tenants, cashed or carried out
+    Order.objects.for_user(request.user, "accounts")   # orders cashed by his tenants
+
+The Meta options are registered by ``django_dal.mixins``, which the managers import: they are available to
+the models that do not inherit ``DALModel`` too.
+
+``DJANGO_DAL_USER_FILTER_CLOSED = True`` closes the filter for a given user: the users without access see
+no row. ``has_user_access(user)`` of the manager refuses the missing and the anonymous users; override it to
+refuse others. The setting is off by default and does not touch ``get_filter()``, which stays open without a
+user in the context, as commands, tasks and migrations need.
+
 System checks
 -------------
 
@@ -76,9 +143,27 @@ System checks
     default manager, which has no row filter and is the one the admin, the model forms and the generic
     views use; set ``default_manager_name = "objects"`` in its ``Meta``.
 
+    A model whose default manager is a ``DALUserManager`` is filtered on request, so the check reads the
+    filter for a given user instead: the model is reported when ``get_relations_limit()``, for the default
+    paths or for one of the scopes of ``Meta.relations_limit_scopes``, reaches no model whose ``objects``
+    manager overrides ``get_own_filter()`` or ``get_user_filter()``. In a group of alternative paths every
+    path must reach one.
+
     An unknown label of ``DJANGO_DAL_TENANT_MODELS`` is reported with the same id. ``manage.py check
     --tag security --fail-level WARNING`` exits with an error code when there are warnings, to stop a CI
     pipeline.
+
+Tests
+-----
+
+``ContextParamsMiddleware`` clears the context on the way in only: after a test the user of its last request
+is still in the context and filters the queries of the next test. ``django_dal.pytest_plugin`` has the
+autouse fixture ``clean_context``, which resets the context params before and after every test. It is not
+loaded by default; name it in the root ``conftest.py`` of the project:
+
+.. code-block:: python
+
+    pytest_plugins = ["django_dal.pytest_plugin"]
 
 Management commands
 -------------------

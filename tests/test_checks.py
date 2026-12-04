@@ -121,3 +121,59 @@ def test_tenant_check_registered_in_the_system_checks(tenant_models):
     stderr = StringIO()
     call_command("check", tag=["security"], stderr=stderr)
     assert stderr.getvalue().count("testapp.Contract: (django_dal.W002)") == 1
+
+
+def test_alternative_paths_filter_only_when_every_path_does(tenant_models, monkeypatch):
+    """A group of alternative paths with a path that reaches no row filter is an empty filter."""
+    job = apps.get_model("testapp.Job")
+    assert "testapp.Job" not in unfiltered_labels(checks.check_tenant_models(None))
+    monkeypatch.setattr(job._meta, "relations_limit", [("tenant", "author")])
+    assert "testapp.Job" in unfiltered_labels(checks.check_tenant_models(None))
+    monkeypatch.setattr(job._meta, "relations_limit", [()])
+    assert "testapp.Job" in unfiltered_labels(checks.check_tenant_models(None))
+    monkeypatch.setattr(job._meta, "relations_limit", [("tenant", "missing")])
+    assert "testapp.Job" in unfiltered_labels(checks.check_tenant_models(None))
+
+
+def test_user_manager_with_paths_to_the_tenant_is_not_warned(tenant_models):
+    """Order is filtered on request along paths that reach the own filter of the tenant, in every scope."""
+    assert "testapp.Order" not in unfiltered_labels(checks.check_tenant_models(None))
+
+
+def test_user_manager_without_paths_is_warned(tenant_models, monkeypatch):
+    """A model filtered on request that declares no path to the tenant is reported."""
+    order = apps.get_model("testapp.Order")
+    monkeypatch.setattr(order._meta, "relations_limit", [])
+    messages = [message for message in checks.check_tenant_models(None) if message.obj is order]
+    assert [message.id for message in messages] == ["django_dal.W002"]
+    assert "DALUserManager reaches no row filter for a given user along the default paths," in messages[0].msg
+    assert "tenant -> testapp.Tenant, executor -> testapp.Tenant" in messages[0].msg
+    assert "Meta.relations_limit_scopes" in messages[0].hint
+
+
+def test_user_manager_with_an_empty_scope_is_warned(tenant_models, monkeypatch):
+    """Every declared scope must reach a filter, not the default paths only."""
+    order = apps.get_model("testapp.Order")
+    monkeypatch.setattr(order._meta, "relations_limit_scopes", {"accounts": ["tenant"], "audit": ["author"]})
+    messages = [message for message in checks.check_tenant_models(None) if message.obj is order]
+    assert len(messages) == 1
+    assert "along the scope audit," in messages[0].msg
+
+
+def test_user_manager_toward_a_context_only_filter_is_warned(tenant_models, monkeypatch):
+    """A tenant manager that filters by the context only gives no filter for a given user."""
+    tenant = apps.get_model("testapp.Tenant")
+    monkeypatch.delattr(type(tenant.objects), "get_own_filter")
+    labels = unfiltered_labels(checks.check_tenant_models(None))
+    assert "testapp.Order" in labels
+    assert "testapp.Farm" not in labels
+
+
+def test_user_manager_with_paths_from_get_relations_limit_is_not_warned(tenant_models, monkeypatch):
+    """The paths are read from get_relations_limit, which a project can override instead of using the Meta."""
+    order = apps.get_model("testapp.Order")
+    monkeypatch.setattr(order._meta, "relations_limit", [])
+    monkeypatch.setattr(order._meta, "relations_limit_scopes", None)
+    assert "testapp.Order" in unfiltered_labels(checks.check_tenant_models(None))
+    monkeypatch.setattr(type(order.objects), "get_relations_limit", lambda self, scope=None: ["tenant"])
+    assert "testapp.Order" not in unfiltered_labels(checks.check_tenant_models(None))

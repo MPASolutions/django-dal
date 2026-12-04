@@ -8,13 +8,8 @@ from tests.testapp.models import Farm, Plot, Tenant
 
 from django_dal.params import get_context_params
 
-
-@pytest.fixture(autouse=True)
-def clean_context():
-    """The middleware clears the context on the way in only: reset it around every test."""
-    get_context_params().set_to_none()
-    yield
-    get_context_params().set_to_none()
+# resets the context around every test
+pytest_plugins = ["django_dal.pytest_plugin"]
 
 
 @pytest.fixture
