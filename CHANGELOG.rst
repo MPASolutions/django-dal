@@ -10,6 +10,15 @@ All notable changes to this project will be documented in this file.
 The format is based on KeepAChangelog_.
 This project uses calendar versioning (YY.M.PATCH).
 
+[Unreleased]
+++++++++++++
+
+Changed
+~~~~~~~
+* The documentation is published on Read the Docs at https://django-dal.readthedocs.io,
+  built from ``.readthedocs.yaml`` and ``docs/requirements.txt``. The project URLs and the README link to it.
+* The Sphinx configuration no longer calls the deprecated ``sphinx_rtd_theme.get_html_theme_path()``.
+
 [26.12.1] 2026-12-17
 ++++++++++++++++++++
 

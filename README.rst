@@ -6,7 +6,8 @@ Django DAL
     :alt: Version
 
 .. image:: https://readthedocs.org/projects/django-dal/badge/?version=latest
-    :target: http://django-dal.readthedocs.org/en/latest/?badge=latest
+    :target: https://django-dal.readthedocs.io/en/latest/
+    :alt: Documentation
 
 .. image:: https://img.shields.io/github/issues/MPASolutions/django-dal.svg
     :target: https://github.com/MPASolutions/django-dal/issues
