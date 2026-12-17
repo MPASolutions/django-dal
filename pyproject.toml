@@ -48,6 +48,7 @@ dev = [
 
 [project.urls]
 Homepage = "https://github.com/MPASolutions/django-dal"
+Documentation = "https://django-dal.readthedocs.io"
 Changelog = "https://github.com/MPASolutions/django-dal/blob/main/CHANGELOG.rst"
 
 [tool.setuptools]
