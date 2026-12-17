@@ -16,8 +16,8 @@ Django DAL
     :target: https://img.shields.io/pypi/pyversions/django-dal.svg
     :alt: Py versions
 
-.. image:: https://img.shields.io/badge/license-MIT-blue.svg
-    :target: https://raw.githubusercontent.com/MPASolutions/django-dal/master/LICENSE
+.. image:: https://img.shields.io/badge/license-GPLv3-blue.svg
+    :target: https://github.com/MPASolutions/django-dal/blob/main/LICENSE
     :alt: License
 
 
